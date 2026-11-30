@@ -666,3 +666,18 @@ html.huar-intro-lock .cosmos-hero .hero-ethos {
     font-size: clamp(1.45rem, 6.8vw, 2.05rem);
   }
 }
+
+
+/* Keep the singularity unobstructed on phones. */
+@media (max-width: 620px) {
+  .featured-thought-wrap,
+  .featured-thought-wrap--0,
+  .featured-thought-wrap--1,
+  .featured-thought-wrap--2 {
+    top: 28%;
+  }
+
+  .featured-thought__text {
+    font-size: clamp(1.35rem, 6.2vw, 1.9rem);
+  }
+}
