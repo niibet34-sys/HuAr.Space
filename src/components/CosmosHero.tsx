@@ -244,6 +244,11 @@ export function CosmosHero({ onLeaveThought }: { onLeaveThought: () => void }) {
           )}
         </div>
 
+        <div className="singularity-caption" aria-hidden="true">
+          <span>Memory field · 2030</span>
+          <strong>Time consumes.<br />HUAR remembers.</strong>
+        </div>
+
         <div className="hero-ethos" aria-hidden="true">
           <span>One thought. One human life.</span>
         </div>
