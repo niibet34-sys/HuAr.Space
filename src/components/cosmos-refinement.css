@@ -615,3 +615,54 @@ html.huar-intro-lock .cosmos-hero .hero-ethos {
     animation: none;
   }
 }
+
+
+/* Singularity v2: keep the black hole luminous and visually dominant. */
+.cosmos-hero .cosmos-vignette {
+  background:
+    radial-gradient(circle at 72% 48%, rgba(0,0,0,0) 0%, rgba(0,0,0,0) 20%, rgba(1,2,8,0.10) 43%, rgba(0,1,7,0.70) 100%),
+    linear-gradient(180deg, rgba(1,2,8,0.34), transparent 25%, transparent 70%, rgba(1,2,8,0.58));
+}
+
+.cosmos-hero .cosmos-grain {
+  opacity: 0.022;
+}
+
+.cosmos-hero .quote-layer {
+  opacity: 0.68;
+}
+
+@media (min-width: 901px) {
+  .featured-thought-wrap,
+  .featured-thought-wrap--0,
+  .featured-thought-wrap--1,
+  .featured-thought-wrap--2 {
+    left: 28%;
+    width: min(34rem, 39vw);
+  }
+
+  .featured-thought-wrap--0 { top: 39%; }
+  .featured-thought-wrap--1 { top: 42%; left: 30%; }
+  .featured-thought-wrap--2 { top: 41%; left: 26%; }
+
+  .featured-thought__text {
+    font-size: clamp(1.75rem, 2.45vw, 2.95rem);
+  }
+}
+
+@media (max-width: 620px) {
+  .cosmos-hero .quote-layer {
+    opacity: 0.46;
+  }
+
+  .featured-thought-wrap,
+  .featured-thought-wrap--0,
+  .featured-thought-wrap--1,
+  .featured-thought-wrap--2 {
+    top: 35%;
+  }
+
+  .featured-thought__text {
+    font-size: clamp(1.45rem, 6.8vw, 2.05rem);
+  }
+}
