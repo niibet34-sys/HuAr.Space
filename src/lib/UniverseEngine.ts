@@ -3,8 +3,8 @@ import * as THREE from 'three'
 type QualityPreset = {
   stars: number
   dust: number
-  memoryPoints: number
-  diskParticles: number
+  infall: number
+  accretion: number
   pixelRatio: number
 }
 
@@ -32,14 +32,33 @@ function detectQuality(): QualityPreset {
   const shortEdge = Math.min(window.innerWidth, window.innerHeight)
 
   if (memory <= 4 || cores <= 4 || (coarse && shortEdge < 700)) {
-    return { stars: 3500, dust: 700, memoryPoints: 2200, diskParticles: 520, pixelRatio: 1.25 }
+    return { stars: 3000, dust: 650, infall: 2600, accretion: 700, pixelRatio: 1.2 }
   }
 
   if (coarse || memory <= 8 || cores <= 8) {
-    return { stars: 6500, dust: 1200, memoryPoints: 3800, diskParticles: 820, pixelRatio: 1.55 }
+    return { stars: 5200, dust: 1000, infall: 4600, accretion: 1100, pixelRatio: 1.5 }
   }
 
-  return { stars: 10500, dust: 2100, memoryPoints: 6200, diskParticles: 1300, pixelRatio: 1.9 }
+  return { stars: 8200, dust: 1600, infall: 7600, accretion: 1700, pixelRatio: 1.85 }
+}
+
+function makeGlowTexture() {
+  const canvas = document.createElement('canvas')
+  canvas.width = 256
+  canvas.height = 256
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return null
+
+  const gradient = ctx.createRadialGradient(128, 128, 0, 128, 128, 128)
+  gradient.addColorStop(0, 'rgba(255,244,220,1)')
+  gradient.addColorStop(0.12, 'rgba(255,202,122,.95)')
+  gradient.addColorStop(0.28, 'rgba(255,126,42,.58)')
+  gradient.addColorStop(0.55, 'rgba(255,74,16,.20)')
+  gradient.addColorStop(1, 'rgba(255,42,0,0)')
+
+  ctx.fillStyle = gradient
+  ctx.fillRect(0, 0, 256, 256)
+  return new THREE.CanvasTexture(canvas)
 }
 
 export class UniverseEngine {
@@ -47,7 +66,7 @@ export class UniverseEngine {
   private readonly quoteNodes = new Map<string, HTMLElement>()
   private readonly quoteAnchors: QuoteAnchor[]
   private readonly scene = new THREE.Scene()
-  private readonly camera = new THREE.PerspectiveCamera(58, 1, 0.1, 420)
+  private readonly camera = new THREE.PerspectiveCamera(54, 1, 0.1, 420)
   private readonly renderer: THREE.WebGLRenderer
   private readonly clock = new THREE.Clock()
   private readonly pointer = new THREE.Vector2()
@@ -55,19 +74,19 @@ export class UniverseEngine {
   private readonly reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
   private readonly quality = detectQuality()
   private readonly nebulae: THREE.Mesh[] = []
-  private readonly blackHoleGroup = new THREE.Group()
-  private readonly diskPlane = new THREE.Group()
-  private readonly blackHoleCenter = new THREE.Vector3()
-  private blackHoleBaseScale = 1
-  private memoryMaterial: THREE.ShaderMaterial | null = null
-  private diskMaterial: THREE.ShaderMaterial | null = null
-  private haloMaterial: THREE.ShaderMaterial | null = null
+  private readonly singularity = new THREE.Group()
+  private readonly diskGroup = new THREE.Group()
+  private infallMaterial: THREE.ShaderMaterial | null = null
+  private accretionMaterial: THREE.ShaderMaterial | null = null
+  private lensMaterial: THREE.ShaderMaterial | null = null
+  private haloMaterials: THREE.SpriteMaterial[] = []
   private animationFrame = 0
   private visible = true
   private focusId: string | null = null
   private resizeObserver: ResizeObserver
   private scrollTarget = 0
   private scroll = 0
+  private intro = 0
 
   constructor(container: HTMLElement, quoteIds: string[]) {
     this.container = container
@@ -85,7 +104,7 @@ export class UniverseEngine {
     container.prepend(this.renderer.domElement)
 
     this.scene.background = new THREE.Color(0x010208)
-    this.scene.fog = new THREE.FogExp2(0x02030a, 0.0065)
+    this.scene.fog = new THREE.FogExp2(0x010207, 0.0058)
     this.camera.position.set(0, 0, 12)
 
     this.quoteAnchors = this.createQuoteAnchors(quoteIds)
@@ -131,18 +150,19 @@ export class UniverseEngine {
       else material?.dispose()
     })
 
+    this.haloMaterials.forEach((material) => material.map?.dispose())
     this.renderer.dispose()
     this.renderer.domElement.remove()
   }
 
   private buildScene() {
-    this.createStarLayer(this.quality.stars, 0.075, 0.82, 17)
-    this.createStarLayer(Math.floor(this.quality.stars * 0.28), 0.145, 0.64, 83)
-    this.createDustLayer(this.quality.dust, 0.22, 211)
-    this.createNebula(new THREE.Vector3(-22, 7, -95), 145, 0.16, 0.08)
-    this.createNebula(new THREE.Vector3(31, -14, -135), 175, 0.1, 2.45)
-    this.createBlackHole()
-    this.createHumanMemoryField()
+    this.createStarLayer(this.quality.stars, 0.07, 0.58, 17)
+    this.createStarLayer(Math.floor(this.quality.stars * 0.26), 0.13, 0.48, 83)
+    this.createDustLayer(this.quality.dust, 0.19, 211)
+    this.createNebula(new THREE.Vector3(-28, 8, -110), 160, 0.11, 0.08)
+    this.createNebula(new THREE.Vector3(34, -16, -150), 190, 0.07, 2.45)
+    this.createSingularity()
+    this.createInfallField()
   }
 
   private createStarLayer(count: number, size: number, opacity: number, seed: number) {
@@ -151,15 +171,15 @@ export class UniverseEngine {
     const colors = new Float32Array(count * 3)
 
     for (let i = 0; i < count; i += 1) {
-      const spread = 46 + random() * 58
-      positions[i * 3] = (random() - 0.5) * spread * 2.1
-      positions[i * 3 + 1] = (random() - 0.5) * spread * 1.25
-      positions[i * 3 + 2] = -4 - random() * 250
+      const spread = 48 + random() * 62
+      positions[i * 3] = (random() - 0.5) * spread * 2.15
+      positions[i * 3 + 1] = (random() - 0.5) * spread * 1.35
+      positions[i * 3 + 2] = -4 - random() * 265
 
       const tint = random()
-      colors[i * 3] = 0.72 + tint * 0.28
-      colors[i * 3 + 1] = 0.78 + tint * 0.2
-      colors[i * 3 + 2] = 0.92 + tint * 0.08
+      colors[i * 3] = 0.67 + tint * 0.24
+      colors[i * 3 + 1] = 0.74 + tint * 0.22
+      colors[i * 3 + 2] = 0.88 + tint * 0.12
     }
 
     const geometry = new THREE.BufferGeometry()
@@ -184,9 +204,9 @@ export class UniverseEngine {
     const positions = new Float32Array(count * 3)
 
     for (let i = 0; i < count; i += 1) {
-      positions[i * 3] = (random() - 0.5) * 115
-      positions[i * 3 + 1] = (random() - 0.5) * 68
-      positions[i * 3 + 2] = -18 - random() * 165
+      positions[i * 3] = (random() - 0.5) * 128
+      positions[i * 3 + 1] = (random() - 0.5) * 78
+      positions[i * 3 + 2] = -20 - random() * 180
     }
 
     const geometry = new THREE.BufferGeometry()
@@ -196,7 +216,7 @@ export class UniverseEngine {
       size,
       color: 0x7d8fb8,
       transparent: true,
-      opacity: 0.13,
+      opacity: 0.1,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     })
@@ -228,34 +248,23 @@ export class UniverseEngine {
         'uniform float uOpacity;',
         'uniform float uSeed;',
         'uniform float uTime;',
-        'float hash(vec2 p) {',
-        '  return fract(sin(dot(p, vec2(127.1, 311.7)) + uSeed * 31.7) * 43758.5453);',
-        '}',
+        'float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1,311.7)) + uSeed * 31.7) * 43758.5453); }',
         'float noise(vec2 p) {',
-        '  vec2 i = floor(p);',
-        '  vec2 f = fract(p);',
+        '  vec2 i = floor(p); vec2 f = fract(p);',
         '  f = f * f * (3.0 - 2.0 * f);',
-        '  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);',
+        '  return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x),mix(hash(i+vec2(0.,1.)),hash(i+vec2(1.,1.)),f.x),f.y);',
         '}',
         'float fbm(vec2 p) {',
-        '  float value = 0.0;',
-        '  float amplitude = 0.5;',
-        '  for (int i = 0; i < 5; i++) {',
-        '    value += amplitude * noise(p);',
-        '    p = p * 2.03 + 17.1;',
-        '    amplitude *= 0.5;',
-        '  }',
-        '  return value;',
+        '  float v = 0.0; float a = 0.5;',
+        '  for (int i=0; i<5; i++) { v += a * noise(p); p = p * 2.03 + 17.1; a *= 0.5; }',
+        '  return v;',
         '}',
         'void main() {',
-        '  vec2 p = (vUv - 0.5) * vec2(2.2, 1.35);',
-        '  float radial = smoothstep(1.05, 0.05, length(p));',
-        '  float cloud = fbm(p * 2.4 + vec2(uTime * 0.006, -uTime * 0.004));',
-        '  cloud = smoothstep(0.38, 0.82, cloud) * radial;',
-        '  vec3 cold = vec3(0.08, 0.14, 0.31);',
-        '  vec3 violet = vec3(0.23, 0.08, 0.28);',
-        '  vec3 color = mix(cold, violet, smoothstep(-0.6, 0.8, p.x + cloud));',
-        '  gl_FragColor = vec4(color, cloud * uOpacity);',
+        '  vec2 p = (vUv - 0.5) * vec2(2.2,1.35);',
+        '  float radial = smoothstep(1.05,0.05,length(p));',
+        '  float cloud = smoothstep(0.4,0.84,fbm(p*2.35+vec2(uTime*.005,-uTime*.003))) * radial;',
+        '  vec3 c = mix(vec3(.05,.09,.21),vec3(.18,.05,.22),smoothstep(-.7,.8,p.x+cloud));',
+        '  gl_FragColor = vec4(c,cloud*uOpacity);',
         '}',
       ].join('\n'),
     })
@@ -267,53 +276,79 @@ export class UniverseEngine {
     this.scene.add(mesh)
   }
 
-  private createBlackHole() {
+  private createSingularity() {
     const mobile = window.innerWidth <= 700
-    this.blackHoleCenter.set(mobile ? 1.6 : 5.2, mobile ? 0.25 : -0.15, mobile ? -25 : -22)
-    this.blackHoleBaseScale = mobile ? 0.72 : 1
-    this.blackHoleGroup.position.copy(this.blackHoleCenter)
-    this.blackHoleGroup.scale.setScalar(this.blackHoleBaseScale)
-    this.blackHoleGroup.rotation.z = mobile ? -0.04 : -0.08
+    this.singularity.position.set(mobile ? 0.9 : 4.9, mobile ? -0.1 : 0.15, mobile ? -22 : -20.5)
+    this.singularity.scale.setScalar(mobile ? 0.75 : 1)
 
-    const halo = new THREE.ShaderMaterial({
+    const glowTexture = makeGlowTexture()
+    if (glowTexture) {
+      const layers = [
+        { size: 23, opacity: 0.13, color: 0xff5d17 },
+        { size: 16, opacity: 0.17, color: 0xff8b2f },
+        { size: 10.5, opacity: 0.2, color: 0xffd18a },
+      ]
+
+      layers.forEach((layer, index) => {
+        const material = new THREE.SpriteMaterial({
+          map: glowTexture,
+          color: layer.color,
+          transparent: true,
+          opacity: layer.opacity,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        })
+        this.haloMaterials.push(material)
+        const sprite = new THREE.Sprite(material)
+        sprite.scale.set(layer.size, layer.size, 1)
+        sprite.position.z = -0.9 - index * 0.06
+        sprite.renderOrder = 1 + index
+        this.singularity.add(sprite)
+      })
+    }
+
+    this.lensMaterial = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
       depthTest: true,
       blending: THREE.AdditiveBlending,
       uniforms: {
         uTime: { value: 0 },
+        uIntro: { value: 0 },
       },
       vertexShader: [
         'varying vec2 vUv;',
-        'void main() {',
-        '  vUv = uv;',
-        '  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);',
-        '}',
+        'void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
       ].join('\n'),
       fragmentShader: [
         'varying vec2 vUv;',
         'uniform float uTime;',
-        'void main() {',
-        '  vec2 p = vUv - 0.5;',
-        '  float r = length(p) * 2.0;',
-        '  float pulse = 0.92 + 0.08 * sin(uTime * 0.7);',
-        '  float outer = smoothstep(1.0, 0.22, r) * smoothstep(0.18, 0.56, r);',
-        '  float inner = exp(-24.0 * abs(r - 0.31));',
-        '  vec3 amber = vec3(1.0, 0.58, 0.23);',
-        '  vec3 pearl = vec3(1.0, 0.91, 0.72);',
-        '  vec3 color = mix(amber, pearl, inner);',
-        '  float alpha = (outer * 0.07 + inner * 0.19) * pulse;',
-        '  gl_FragColor = vec4(color, alpha);',
+        'uniform float uIntro;',
+        'float band(float x,float c,float w){ return exp(-abs(x-c)/w); }',
+        'void main(){',
+        '  vec2 p=vUv-.5;',
+        '  float r=length(p);',
+        '  float a=atan(p.y,p.x);',
+        '  float photon=band(r,.162,.012);',
+        '  float outer=band(r,.205,.026)*.34;',
+        '  float topArc=band(length(vec2(p.x,(p.y-.055)*1.25)),.215,.018)*smoothstep(-.02,.16,p.y);',
+        '  float lowArc=band(length(vec2(p.x,(p.y+.055)*1.35)),.208,.02)*smoothstep(-.16,.01,-p.y)*.55;',
+        '  float flicker=.88+.12*sin(a*7.0-uTime*1.2);',
+        '  float alpha=(photon*.72+outer+topArc*.58+lowArc*.36)*flicker*uIntro;',
+        '  vec3 amber=vec3(1.0,.48,.12);',
+        '  vec3 whiteHot=vec3(1.0,.91,.7);',
+        '  vec3 color=mix(amber,whiteHot,clamp(photon*1.8+topArc*.45,0.,1.));',
+        '  gl_FragColor=vec4(color,alpha);',
         '}',
       ].join('\n'),
     })
-    this.haloMaterial = halo
-    const haloMesh = new THREE.Mesh(new THREE.PlaneGeometry(27, 27), halo)
-    haloMesh.position.z = -0.75
-    haloMesh.renderOrder = 1
-    this.blackHoleGroup.add(haloMesh)
 
-    this.diskMaterial = new THREE.ShaderMaterial({
+    const lensPlane = new THREE.Mesh(new THREE.PlaneGeometry(34, 34), this.lensMaterial)
+    lensPlane.position.z = -0.55
+    lensPlane.renderOrder = 5
+    this.singularity.add(lensPlane)
+
+    this.accretionMaterial = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
       depthTest: true,
@@ -321,276 +356,213 @@ export class UniverseEngine {
       blending: THREE.AdditiveBlending,
       uniforms: {
         uTime: { value: 0 },
+        uIntro: { value: 0 },
       },
       vertexShader: [
         'varying vec2 vUv;',
-        'void main() {',
-        '  vUv = uv;',
-        '  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);',
-        '}',
+        'varying vec3 vPos;',
+        'void main(){ vUv=uv; vPos=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
       ].join('\n'),
       fragmentShader: [
         'varying vec2 vUv;',
         'uniform float uTime;',
-        'float hash(vec2 p) { return fract(sin(dot(p, vec2(41.7, 289.3))) * 43758.5453); }',
-        'void main() {',
-        '  vec2 p = vUv - 0.5;',
-        '  float r = length(p) * 2.0;',
-        '  float a = atan(p.y, p.x);',
-        '  float edgeIn = smoothstep(0.39, 0.46, r);',
-        '  float edgeOut = 1.0 - smoothstep(0.93, 1.02, r);',
-        '  float envelope = edgeIn * edgeOut;',
-        '  float spiral = 0.5 + 0.5 * sin(a * 11.0 - uTime * 1.15 + r * 25.0);',
-        '  float fine = 0.5 + 0.5 * sin(a * 29.0 + uTime * 0.52 - r * 48.0);',
-        '  float grain = hash(floor((p + 0.5) * 180.0 + uTime * 0.6));',
-        '  float innerHeat = 1.0 - smoothstep(0.45, 0.72, r);',
-        '  float density = envelope * (0.18 + spiral * 0.58 + fine * 0.17 + grain * 0.08);',
-        '  vec3 ember = vec3(0.78, 0.27, 0.08);',
-        '  vec3 gold = vec3(1.0, 0.61, 0.22);',
-        '  vec3 whiteHot = vec3(1.0, 0.95, 0.78);',
-        '  vec3 color = mix(ember, gold, smoothstep(0.55, 0.9, spiral));',
-        '  color = mix(color, whiteHot, innerHeat * 0.8);',
-        '  float alpha = density * (0.34 + innerHeat * 1.15);',
-        '  gl_FragColor = vec4(color, alpha);',
+        'uniform float uIntro;',
+        'float hash(vec2 p){ return fract(sin(dot(p,vec2(41.7,289.3)))*43758.5453); }',
+        'void main(){',
+        '  vec2 p=vUv-.5;',
+        '  float r=length(p)*2.0;',
+        '  float a=atan(p.y,p.x);',
+        '  float inner=smoothstep(.35,.43,r);',
+        '  float outer=1.0-smoothstep(.95,1.02,r);',
+        '  float env=inner*outer;',
+        '  float spiral=.5+.5*sin(a*13.0-uTime*1.85+r*31.0);',
+        '  float spiral2=.5+.5*sin(a*31.0+uTime*.7-r*66.0);',
+        '  float turbulence=.5+.5*sin(a*5.0+sin(a*9.0-uTime*.4)*1.8-r*18.0);',
+        '  float hot=1.0-smoothstep(.42,.64,r);',
+        '  float density=env*(.10+spiral*.55+spiral2*.18+turbulence*.14);',
+        '  float beam=pow(max(0.0,cos(a-.22)),5.0);',
+        '  vec3 ember=vec3(.78,.16,.025);',
+        '  vec3 gold=vec3(1.0,.48,.08);',
+        '  vec3 whiteHot=vec3(1.0,.95,.77);',
+        '  vec3 color=mix(ember,gold,spiral);',
+        '  color=mix(color,whiteHot,clamp(hot*.9+beam*.25,0.,1.));',
+        '  float alpha=density*(.34+hot*1.45+beam*.18)*uIntro;',
+        '  gl_FragColor=vec4(color,alpha);',
         '}',
       ].join('\n'),
     })
 
-    const disk = new THREE.Mesh(new THREE.RingGeometry(4.25, 10.8, 224, 2), this.diskMaterial)
-    disk.renderOrder = 4
-    this.diskPlane.rotation.x = mobile ? 1.12 : 1.18
-    this.diskPlane.rotation.z = 0.16
-    this.diskPlane.add(disk)
+    const disk = new THREE.Mesh(new THREE.RingGeometry(3.55, 10.7, 256, 4), this.accretionMaterial)
+    this.diskGroup.rotation.x = mobile ? 1.17 : 1.22
+    this.diskGroup.rotation.z = -0.12
+    disk.renderOrder = 7
+    this.diskGroup.add(disk)
 
     const random = seededRandom(911)
-    const diskPositions = new Float32Array(this.quality.diskParticles * 3)
-    for (let i = 0; i < this.quality.diskParticles; i += 1) {
-      const radius = 4.35 + Math.pow(random(), 1.65) * 6.2
+    const positions = new Float32Array(this.quality.accretion * 3)
+    const colors = new Float32Array(this.quality.accretion * 3)
+
+    for (let i = 0; i < this.quality.accretion; i += 1) {
+      const radius = 3.65 + Math.pow(random(), 1.55) * 6.7
       const angle = random() * TAU
-      diskPositions[i * 3] = Math.cos(angle) * radius
-      diskPositions[i * 3 + 1] = Math.sin(angle) * radius
-      diskPositions[i * 3 + 2] = (random() - 0.5) * 0.2
+      positions[i * 3] = Math.cos(angle) * radius
+      positions[i * 3 + 1] = Math.sin(angle) * radius
+      positions[i * 3 + 2] = (random() - 0.5) * 0.16
+
+      const heat = 1 - (radius - 3.65) / 6.7
+      colors[i * 3] = 1
+      colors[i * 3 + 1] = 0.34 + heat * 0.56
+      colors[i * 3 + 2] = 0.06 + heat * 0.48
     }
-    const diskGeometry = new THREE.BufferGeometry()
-    diskGeometry.setAttribute('position', new THREE.BufferAttribute(diskPositions, 3))
-    const diskPointsMaterial = new THREE.PointsMaterial({
-      size: mobile ? 0.07 : 0.085,
-      color: 0xffc37b,
+
+    const particlesGeometry = new THREE.BufferGeometry()
+    particlesGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+    particlesGeometry.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+    const particlesMaterial = new THREE.PointsMaterial({
+      size: mobile ? 0.075 : 0.095,
+      vertexColors: true,
       transparent: true,
-      opacity: 0.58,
+      opacity: 0.78,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     })
-    const diskPoints = new THREE.Points(diskGeometry, diskPointsMaterial)
-    diskPoints.renderOrder = 5
-    this.diskPlane.add(diskPoints)
-    this.blackHoleGroup.add(this.diskPlane)
+    const particles = new THREE.Points(particlesGeometry, particlesMaterial)
+    particles.renderOrder = 8
+    this.diskGroup.add(particles)
+    this.singularity.add(this.diskGroup)
 
-    const horizonMaterial = new THREE.MeshBasicMaterial({ color: 0x000000 })
-    horizonMaterial.fog = false
-    const horizon = new THREE.Mesh(new THREE.SphereGeometry(3.38, 56, 38), horizonMaterial)
-    horizon.renderOrder = 10
-    this.blackHoleGroup.add(horizon)
+    const coreMaterial = new THREE.MeshBasicMaterial({ color: 0x000000 })
+    coreMaterial.fog = false
+    const core = new THREE.Mesh(new THREE.SphereGeometry(3.28, 64, 48), coreMaterial)
+    core.renderOrder = 15
+    this.singularity.add(core)
 
-    const photonMaterial = new THREE.MeshBasicMaterial({
-      color: 0xffd49a,
+    const edgeMaterial = new THREE.MeshBasicMaterial({
+      color: 0xffc36f,
       transparent: true,
-      opacity: 0.68,
+      opacity: 0.5,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     })
-    photonMaterial.fog = false
-    const photonRing = new THREE.Mesh(new THREE.TorusGeometry(3.6, 0.065, 10, 180), photonMaterial)
-    photonRing.renderOrder = 12
-    this.blackHoleGroup.add(photonRing)
+    edgeMaterial.fog = false
+    const edge = new THREE.Mesh(new THREE.TorusGeometry(3.52, 0.055, 12, 220), edgeMaterial)
+    edge.renderOrder = 16
+    this.singularity.add(edge)
 
-    const lensMaterial = new THREE.MeshBasicMaterial({
-      color: 0xffe6bd,
-      transparent: true,
-      opacity: 0.24,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    })
-    lensMaterial.fog = false
-    const lens = new THREE.Mesh(new THREE.TorusGeometry(4.08, 0.11, 12, 180), lensMaterial)
-    lens.scale.y = 0.52
-    lens.position.y = 0.48
-    lens.position.z = 0.35
-    lens.renderOrder = 11
-    this.blackHoleGroup.add(lens)
-
-    const lensLower = lens.clone()
-    lensLower.scale.y = 0.36
-    lensLower.position.y = -0.4
-    lensLower.material = lensMaterial.clone()
-    ;(lensLower.material as THREE.MeshBasicMaterial).opacity = 0.13
-    this.blackHoleGroup.add(lensLower)
-
-    this.scene.add(this.blackHoleGroup)
+    this.scene.add(this.singularity)
   }
 
-  private createHumanMemoryField() {
-    const count = this.quality.memoryPoints
+  private createInfallField() {
+    const count = this.quality.infall
     const random = seededRandom(2030)
-    const mobile = window.innerWidth <= 700
-    const faceCenterX = mobile ? -0.9 : -3.6
-    const faceCenterY = mobile ? 0.4 : 0.25
-    const faceCenterZ = mobile ? -18.5 : -17.5
-
-    const base = new Float32Array(count * 3)
-    const scatter = new Float32Array(count * 3)
-    const face = new Float32Array(count * 3)
-    const ring = new Float32Array(count * 3)
-    const seeds = new Float32Array(count)
-
-    for (let i = 0; i < count; i += 1) {
-      const seed = random()
-      seeds[i] = seed
-
-      const sx = (random() - 0.5) * (mobile ? 20 : 32)
-      const sy = (random() - 0.5) * (mobile ? 24 : 20)
-      const sz = -13 - random() * 34
-      scatter[i * 3] = sx
-      scatter[i * 3 + 1] = sy
-      scatter[i * 3 + 2] = sz
-      base[i * 3] = sx
-      base[i * 3 + 1] = sy
-      base[i * 3 + 2] = sz
-
-      let fx = 0
-      let fy = 0
-      let fz = faceCenterZ
-
-      if (i % 31 === 0) {
-        const eyeSide = i % 62 === 0 ? -1 : 1
-        const angle = random() * TAU
-        fx = faceCenterX + eyeSide * 1.05 + Math.cos(angle) * 0.5
-        fy = faceCenterY + 0.92 + Math.sin(angle) * 0.16
-        fz = faceCenterZ + 1.65
-      } else if (i % 43 === 0) {
-        const t = random() * 2 - 1
-        fx = faceCenterX + t * 1.18
-        fy = faceCenterY - 1.18 + (1 - t * t) * 0.18
-        fz = faceCenterZ + 1.58
-      } else if (i % 53 === 0) {
-        const t = random()
-        fx = faceCenterX + (random() - 0.5) * 0.12
-        fy = faceCenterY + 0.58 - t * 1.15
-        fz = faceCenterZ + 1.72 + (1 - t) * 0.55
-      } else {
-        let localX = 0
-        let localY = 0
-        let accepted = false
-        while (!accepted) {
-          localX = (random() - 0.5) * 6.0
-          localY = (random() - 0.5) * 8.0
-          const ellipse = (localX * localX) / 9.0 + (localY * localY) / 16.0
-          const eyeLeft = ((localX + 1.05) * (localX + 1.05)) / 0.48 + ((localY - 0.92) * (localY - 0.92)) / 0.09
-          const eyeRight = ((localX - 1.05) * (localX - 1.05)) / 0.48 + ((localY - 0.92) * (localY - 0.92)) / 0.09
-          accepted = ellipse <= 1 && eyeLeft > 1 && eyeRight > 1
-        }
-
-        const nx = localX / 3.0
-        const ny = localY / 4.0
-        const faceDepth = Math.max(0, 1 - nx * nx - ny * ny)
-        const nose = Math.exp(-(localX * localX * 3.4 + (localY - 0.1) * (localY - 0.1) * 1.25)) * 0.9
-        const cheeks =
-          Math.exp(-((localX - 1.15) * (localX - 1.15) + (localY + 0.15) * (localY + 0.15)) * 1.2) * 0.28 +
-          Math.exp(-((localX + 1.15) * (localX + 1.15) + (localY + 0.15) * (localY + 0.15)) * 1.2) * 0.28
-
-        fx = faceCenterX + localX
-        fy = faceCenterY + localY
-        fz = faceCenterZ + faceDepth * 1.25 + nose + cheeks
-      }
-
-      face[i * 3] = fx
-      face[i * 3 + 1] = fy
-      face[i * 3 + 2] = fz
-
-      const radius = 3.8 + Math.pow(random(), 1.7) * (mobile ? 5.5 : 8.0)
-      const angle = random() * TAU + radius * 0.33
-      ring[i * 3] = this.blackHoleCenter.x + Math.cos(angle) * radius
-      ring[i * 3 + 1] = this.blackHoleCenter.y + Math.sin(angle) * radius * 0.34
-      ring[i * 3 + 2] = this.blackHoleCenter.z + Math.sin(angle * 0.7) * radius * 0.24 + (random() - 0.5) * 1.2
-    }
 
     const geometry = new THREE.BufferGeometry()
-    geometry.setAttribute('position', new THREE.BufferAttribute(base, 3))
-    geometry.setAttribute('aScatter', new THREE.BufferAttribute(scatter, 3))
-    geometry.setAttribute('aFace', new THREE.BufferAttribute(face, 3))
-    geometry.setAttribute('aRing', new THREE.BufferAttribute(ring, 3))
-    geometry.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1))
+    const base = new Float32Array(count * 3)
+    const radii = new Float32Array(count)
+    const angles = new Float32Array(count)
+    const phases = new Float32Array(count)
+    const speeds = new Float32Array(count)
+    const heights = new Float32Array(count)
+    const sizes = new Float32Array(count)
+    const planes = new Float32Array(count)
 
-    this.memoryMaterial = new THREE.ShaderMaterial({
+    for (let i = 0; i < count; i += 1) {
+      const radius = 8 + Math.pow(random(), 0.65) * 30
+      radii[i] = radius
+      angles[i] = random() * TAU
+      phases[i] = random()
+      speeds[i] = 0.18 + random() * 0.48
+      heights[i] = (random() - 0.5) * (4 + radius * 0.42)
+      sizes[i] = 0.7 + random() * 1.8
+      planes[i] = random()
+      base[i * 3] = 0
+      base[i * 3 + 1] = 0
+      base[i * 3 + 2] = 0
+    }
+
+    geometry.setAttribute('position', new THREE.BufferAttribute(base, 3))
+    geometry.setAttribute('aRadius', new THREE.BufferAttribute(radii, 1))
+    geometry.setAttribute('aAngle', new THREE.BufferAttribute(angles, 1))
+    geometry.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1))
+    geometry.setAttribute('aSpeed', new THREE.BufferAttribute(speeds, 1))
+    geometry.setAttribute('aHeight', new THREE.BufferAttribute(heights, 1))
+    geometry.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1))
+    geometry.setAttribute('aPlane', new THREE.BufferAttribute(planes, 1))
+
+    this.infallMaterial = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
       depthTest: true,
       blending: THREE.AdditiveBlending,
       uniforms: {
         uTime: { value: 0 },
+        uIntro: { value: 0 },
         uPointer: { value: new THREE.Vector2() },
-        uBlackHole: { value: this.blackHoleCenter.clone() },
-        uReducedMotion: { value: this.reducedMotion ? 1 : 0 },
+        uReduced: { value: this.reducedMotion ? 1 : 0 },
       },
       vertexShader: [
-        'attribute vec3 aScatter;',
-        'attribute vec3 aFace;',
-        'attribute vec3 aRing;',
-        'attribute float aSeed;',
+        'attribute float aRadius;',
+        'attribute float aAngle;',
+        'attribute float aPhase;',
+        'attribute float aSpeed;',
+        'attribute float aHeight;',
+        'attribute float aSize;',
+        'attribute float aPlane;',
         'uniform float uTime;',
+        'uniform float uIntro;',
         'uniform vec2 uPointer;',
-        'uniform vec3 uBlackHole;',
-        'uniform float uReducedMotion;',
-        'varying float vAlpha;',
+        'uniform float uReduced;',
         'varying float vHeat;',
-        'void main() {',
-        '  float cycle = uReducedMotion > 0.5 ? 7.0 : mod(uTime, 20.0);',
-        '  float faceIn = smoothstep(2.0, 5.3, cycle);',
-        '  float swallow = smoothstep(9.5, 14.0, cycle);',
-        '  vec3 pos = mix(aScatter, aFace, faceIn);',
-        '  pos = mix(pos, aRing, swallow);',
-        '  float driftMask = 1.0 - swallow;',
-        '  pos.x += sin(uTime * 0.17 + aSeed * 31.0) * 0.16 * driftMask;',
-        '  pos.y += cos(uTime * 0.13 + aSeed * 27.0) * 0.11 * driftMask;',
-        '  if (cycle > 13.0 && uReducedMotion < 0.5) {',
-        '    vec3 delta = pos - uBlackHole;',
-        '    float spin = (cycle - 13.0) * 0.42 + aSeed * 0.9;',
-        '    float c = cos(spin);',
-        '    float s = sin(spin);',
-        '    delta.xy = mat2(c, -s, s, c) * delta.xy;',
-        '    float collapse = smoothstep(15.0, 19.0, cycle);',
-        '    delta *= mix(1.0, 0.23, collapse);',
-        '    pos = uBlackHole + delta;',
-        '  }',
-        '  pos.xy += uPointer * (0.08 + aSeed * 0.09) * (1.0 - swallow * 0.72);',
-        '  vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);',
-        '  gl_Position = projectionMatrix * mvPosition;',
-        '  float facePresence = smoothstep(2.0, 6.0, cycle) * (1.0 - smoothstep(9.2, 12.5, cycle));',
-        '  vHeat = swallow;',
-        '  vAlpha = 0.18 + facePresence * 0.68 + swallow * 0.28;',
-        '  if (cycle > 17.4 && uReducedMotion < 0.5) vAlpha *= 1.0 - smoothstep(17.4, 19.8, cycle);',
-        '  gl_PointSize = (1.0 + aSeed * 1.65 + facePresence * 0.45) * (54.0 / max(18.0, -mvPosition.z));',
+        'varying float vAlpha;',
+        'void main(){',
+        '  float flowTime = uTime * mix(1.0,.18,uReduced);',
+        '  float cycle = fract(aPhase + flowTime * aSpeed * .105);',
+        '  float plunge = pow(cycle,1.48);',
+        '  float radius = mix(aRadius,3.58,plunge);',
+        '  float turns = mix(2.4,7.8,clamp((aRadius-8.0)/30.0,0.0,1.0));',
+        '  float angle = aAngle + cycle * 6.2831853 * turns + flowTime * .10;',
+        '  float flatten = mix(1.0,.22,smoothstep(.18,.82,cycle));',
+        '  float y = sin(angle) * radius * mix(.75,.27,aPlane) + aHeight * (1.0-cycle) * flatten;',
+        '  float x = cos(angle) * radius;',
+        '  float z = sin(angle*.47+aPlane*6.2831) * radius * .14 + (aPlane-.5)*2.8;',
+        '  float scatter = (1.0-uIntro) * (4.0 + aRadius*.7);',
+        '  x += cos(aAngle*2.3+aPhase*9.0)*scatter;',
+        '  y += sin(aAngle*1.7+aPhase*7.0)*scatter*.72;',
+        '  z += sin(aPhase*18.0)*scatter*.34;',
+        '  x += uPointer.x * (1.0-cycle) * .28;',
+        '  y += uPointer.y * (1.0-cycle) * .18;',
+        '  vec4 mv = modelViewMatrix * vec4(x,y,z,1.0);',
+        '  gl_Position = projectionMatrix * mv;',
+        '  vHeat = smoothstep(.44,.98,cycle);',
+        '  float appear = smoothstep(0.0,.09,cycle);',
+        '  float disappear = 1.0-smoothstep(.90,1.0,cycle);',
+        '  vAlpha = appear*disappear*(.12+.78*smoothstep(.04,.82,cycle))*mix(.65,1.0,uIntro);',
+        '  gl_PointSize = aSize * mix(1.1,2.25,vHeat) * (58.0/max(18.0,-mv.z));',
         '}',
       ].join('\n'),
       fragmentShader: [
-        'varying float vAlpha;',
         'varying float vHeat;',
-        'void main() {',
-        '  vec2 p = gl_PointCoord - 0.5;',
-        '  float d = length(p);',
-        '  if (d > 0.5) discard;',
-        '  float core = smoothstep(0.5, 0.0, d);',
-        '  vec3 cold = vec3(0.72, 0.82, 1.0);',
-        '  vec3 warm = vec3(1.0, 0.58, 0.22);',
-        '  vec3 color = mix(cold, warm, smoothstep(0.15, 0.92, vHeat));',
-        '  gl_FragColor = vec4(color, core * vAlpha);',
+        'varying float vAlpha;',
+        'void main(){',
+        '  vec2 p=gl_PointCoord-.5;',
+        '  float d=length(p);',
+        '  if(d>.5) discard;',
+        '  float core=smoothstep(.5,.02,d);',
+        '  vec3 cold=vec3(.55,.7,1.0);',
+        '  vec3 amber=vec3(1.0,.36,.055);',
+        '  vec3 hot=vec3(1.0,.95,.76);',
+        '  vec3 color=mix(cold,amber,smoothstep(.2,.72,vHeat));',
+        '  color=mix(color,hot,smoothstep(.76,1.0,vHeat));',
+        '  gl_FragColor=vec4(color,core*vAlpha);',
         '}',
       ].join('\n'),
     })
 
-    const points = new THREE.Points(geometry, this.memoryMaterial)
+    const points = new THREE.Points(geometry, this.infallMaterial)
+    points.position.copy(this.singularity.position)
+    points.scale.copy(this.singularity.scale)
     points.frustumCulled = false
-    points.renderOrder = 3
+    points.renderOrder = 6
     this.scene.add(points)
   }
 
@@ -649,39 +621,56 @@ export class UniverseEngine {
 
   private renderFrame() {
     const elapsed = this.clock.getElapsedTime()
-    const motion = this.reducedMotion ? 0.15 : 1
+    const motion = this.reducedMotion ? 0.16 : 1
 
-    this.pointer.lerp(this.pointerTarget, 0.024)
-    this.scroll += (this.scrollTarget - this.scroll) * 0.045
+    this.pointer.lerp(this.pointerTarget, 0.022)
+    this.scroll += (this.scrollTarget - this.scroll) * 0.04
+    this.intro = this.reducedMotion ? 1 : THREE.MathUtils.smoothstep(elapsed, 0.65, 4.2)
 
     const focused = this.focusId ? this.quoteAnchors.find((item) => item.id === this.focusId) : null
     const focusX = focused ? THREE.MathUtils.clamp(focused.position.x * 0.075, -1.6, 1.6) : 0
     const focusY = focused ? THREE.MathUtils.clamp(focused.position.y * 0.075, -0.9, 0.9) : 0
 
-    this.camera.position.x += ((this.pointer.x * 1.02 + focusX) * motion - this.camera.position.x) * 0.025
-    this.camera.position.y += ((-this.pointer.y * 0.64 + focusY) * motion - this.camera.position.y) * 0.025
-    this.camera.position.z = 12 - this.scroll * 2.9 + Math.sin(elapsed * 0.12) * 0.24 * motion
-    this.camera.rotation.z = Math.sin(elapsed * 0.075) * 0.0025 * motion
-    this.camera.lookAt(0, 0, -58)
+    this.camera.position.x += ((this.pointer.x * 0.82 + focusX) * motion - this.camera.position.x) * 0.024
+    this.camera.position.y += ((-this.pointer.y * 0.5 + focusY) * motion - this.camera.position.y) * 0.024
+    this.camera.position.z = 12 - this.scroll * 2.0 + Math.sin(elapsed * 0.11) * 0.17 * motion
+    this.camera.lookAt(0, 0, -55)
 
     this.nebulae.forEach((mesh, index) => {
       const material = mesh.material as THREE.ShaderMaterial
       material.uniforms.uTime.value = elapsed
-      mesh.rotation.z += (index === 0 ? 0.000018 : -0.000013) * motion
+      mesh.rotation.z += (index === 0 ? 0.000012 : -0.000009) * motion
     })
 
-    if (this.diskMaterial) this.diskMaterial.uniforms.uTime.value = elapsed
-    if (this.haloMaterial) this.haloMaterial.uniforms.uTime.value = elapsed
-    if (this.memoryMaterial) {
-      this.memoryMaterial.uniforms.uTime.value = elapsed
-      this.memoryMaterial.uniforms.uPointer.value.copy(this.pointer)
+    if (this.infallMaterial) {
+      this.infallMaterial.uniforms.uTime.value = elapsed
+      this.infallMaterial.uniforms.uIntro.value = this.intro
+      this.infallMaterial.uniforms.uPointer.value.copy(this.pointer)
     }
 
-    const blackHoleScale = this.blackHoleBaseScale * (1 + this.scroll * 0.22)
-    this.blackHoleGroup.scale.setScalar(blackHoleScale)
-    this.blackHoleGroup.rotation.y += ((this.pointer.x * 0.045 * motion) - this.blackHoleGroup.rotation.y) * 0.025
-    this.blackHoleGroup.rotation.x += ((-this.pointer.y * 0.022 * motion) - this.blackHoleGroup.rotation.x) * 0.025
-    this.diskPlane.rotation.z += 0.00065 * motion
+    if (this.accretionMaterial) {
+      this.accretionMaterial.uniforms.uTime.value = elapsed
+      this.accretionMaterial.uniforms.uIntro.value = this.intro
+    }
+
+    if (this.lensMaterial) {
+      this.lensMaterial.uniforms.uTime.value = elapsed
+      this.lensMaterial.uniforms.uIntro.value = this.intro
+    }
+
+    this.haloMaterials.forEach((material, index) => {
+      const base = index === 0 ? 0.13 : index === 1 ? 0.17 : 0.2
+      material.opacity = base * this.intro * (0.9 + 0.1 * Math.sin(elapsed * (0.55 + index * 0.09)))
+    })
+
+    this.singularity.rotation.y += ((this.pointer.x * 0.035 * motion) - this.singularity.rotation.y) * 0.025
+    this.singularity.rotation.x += ((-this.pointer.y * 0.016 * motion) - this.singularity.rotation.x) * 0.025
+    this.diskGroup.rotation.z += 0.00115 * motion
+
+    const breathe = 1 + Math.sin(elapsed * 0.8) * 0.006 * motion
+    const zoom = 1 + this.scroll * 0.12
+    const base = window.innerWidth <= 700 ? 0.75 : 1
+    this.singularity.scale.setScalar(base * breathe * zoom)
 
     this.updateQuotes(elapsed, motion)
     this.renderer.render(this.scene, this.camera)
@@ -723,17 +712,17 @@ export class UniverseEngine {
       const mobile = width <= 620
 
       const heroBlocked = mobile
-        ? y > height * 0.18 && y < height * 0.69 && x > width * 0.08 && x < width * 0.92
-        : y > height * 0.18 && y < height * 0.68 && x > width * 0.12 && x < width * 0.88
+        ? y > height * 0.17 && y < height * 0.72 && x > width * 0.07 && x < width * 0.93
+        : y > height * 0.16 && y < height * 0.74 && x > width * 0.08 && x < width * 0.93
 
       const depthPresence = isFocused
         ? 1
         : mobile
-          ? cameraDistance < 42 ? 0.26 : cameraDistance < 72 ? 0.11 : 0.04
-          : cameraDistance < 42 ? 0.46 : cameraDistance < 72 ? 0.21 : 0.08
+          ? cameraDistance < 42 ? 0.18 : cameraDistance < 72 ? 0.075 : 0.028
+          : cameraDistance < 42 ? 0.30 : cameraDistance < 72 ? 0.13 : 0.045
 
-      const blockedPresence = heroBlocked && !isFocused ? 0.018 : 1
-      const finalOpacity = opacity * depthPresence * blockedPresence * (isDimmed ? 0.08 : 1)
+      const blockedPresence = heroBlocked && !isFocused ? 0.01 : 1
+      const finalOpacity = opacity * depthPresence * blockedPresence * (isDimmed ? 0.06 : 1)
 
       node.style.transform =
         'translate3d(' + x + 'px, ' + y + 'px, 0) translate(-50%, -50%) scale(' + scale + ')'
