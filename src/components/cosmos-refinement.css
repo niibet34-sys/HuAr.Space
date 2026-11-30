@@ -527,3 +527,91 @@ html.huar-intro-lock .cosmos-hero .hero-ethos {
     font-size: 0.47rem;
   }
 }
+
+
+/* Singularity composition — human memory becoming an archive. */
+.singularity-caption {
+  position: absolute;
+  z-index: 16;
+  top: 63%;
+  right: clamp(2rem, 5vw, 5.5rem);
+  display: grid;
+  gap: 0.62rem;
+  width: min(16rem, 21vw);
+  pointer-events: none;
+  text-align: right;
+  text-shadow: 0 8px 36px rgba(0, 0, 0, 0.76);
+  animation: context-in 1.7s 1.1s cubic-bezier(.2,.7,.2,1) both;
+}
+
+.singularity-caption span {
+  color: rgba(235, 213, 184, 0.34);
+  font-size: 0.5rem;
+  font-weight: 680;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+}
+
+.singularity-caption strong {
+  color: rgba(247, 241, 231, 0.48);
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: clamp(1rem, 1.35vw, 1.45rem);
+  font-weight: 400;
+  line-height: 1.18;
+  letter-spacing: -0.025em;
+}
+
+@media (min-width: 901px) {
+  .featured-thought-wrap,
+  .featured-thought-wrap--0,
+  .featured-thought-wrap--1,
+  .featured-thought-wrap--2 {
+    left: 31%;
+    width: min(37rem, 43vw);
+  }
+
+  .featured-thought-wrap--0 { top: 39%; }
+  .featured-thought-wrap--1 { top: 42%; left: 33%; }
+  .featured-thought-wrap--2 { top: 41%; left: 29%; }
+
+  .featured-thought__text {
+    font-size: clamp(1.85rem, 2.65vw, 3.15rem);
+  }
+}
+
+@media (max-width: 900px) {
+  .singularity-caption {
+    top: 64%;
+    right: 1.7rem;
+    width: 12.5rem;
+  }
+
+  .singularity-caption strong {
+    font-size: 1rem;
+  }
+}
+
+@media (max-width: 620px) {
+  .singularity-caption {
+    top: 66%;
+    right: 1.25rem;
+    width: 9.5rem;
+    gap: 0.4rem;
+  }
+
+  .singularity-caption span {
+    font-size: 0.42rem;
+    letter-spacing: 0.17em;
+  }
+
+  .singularity-caption strong {
+    color: rgba(247, 241, 231, 0.4);
+    font-size: 0.82rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .singularity-caption {
+    animation: none;
+  }
+}
