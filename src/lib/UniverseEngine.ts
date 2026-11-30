@@ -79,6 +79,9 @@ export class UniverseEngine {
   private infallMaterial: THREE.ShaderMaterial | null = null
   private accretionMaterial: THREE.ShaderMaterial | null = null
   private lensMaterial: THREE.ShaderMaterial | null = null
+  private coreMesh: THREE.Mesh | null = null
+  private coreMaterial: THREE.MeshBasicMaterial | null = null
+  private edgeMaterial: THREE.MeshBasicMaterial | null = null
   private haloMaterials: THREE.SpriteMaterial[] = []
   private animationFrame = 0
   private visible = true
@@ -431,21 +434,26 @@ export class UniverseEngine {
     this.diskGroup.add(particles)
     this.singularity.add(this.diskGroup)
 
-    const coreMaterial = new THREE.MeshBasicMaterial({ color: 0x000000 })
-    coreMaterial.fog = false
-    const core = new THREE.Mesh(new THREE.SphereGeometry(3.28, 64, 48), coreMaterial)
-    core.renderOrder = 15
-    this.singularity.add(core)
+    this.coreMaterial = new THREE.MeshBasicMaterial({
+      color: 0x000000,
+      transparent: true,
+      opacity: 0,
+    })
+    this.coreMaterial.fog = false
+    this.coreMesh = new THREE.Mesh(new THREE.SphereGeometry(3.28, 64, 48), this.coreMaterial)
+    this.coreMesh.scale.setScalar(0.18)
+    this.coreMesh.renderOrder = 15
+    this.singularity.add(this.coreMesh)
 
-    const edgeMaterial = new THREE.MeshBasicMaterial({
+    this.edgeMaterial = new THREE.MeshBasicMaterial({
       color: 0xffc36f,
       transparent: true,
-      opacity: 0.5,
+      opacity: 0,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     })
-    edgeMaterial.fog = false
-    const edge = new THREE.Mesh(new THREE.TorusGeometry(3.52, 0.055, 12, 220), edgeMaterial)
+    this.edgeMaterial.fog = false
+    const edge = new THREE.Mesh(new THREE.TorusGeometry(3.52, 0.055, 12, 220), this.edgeMaterial)
     edge.renderOrder = 16
     this.singularity.add(edge)
 
@@ -662,6 +670,17 @@ export class UniverseEngine {
       const base = index === 0 ? 0.13 : index === 1 ? 0.17 : 0.2
       material.opacity = base * this.intro * (0.9 + 0.1 * Math.sin(elapsed * (0.55 + index * 0.09)))
     })
+
+    const coreBirth = THREE.MathUtils.smoothstep(this.intro, 0.22, 0.96)
+    if (this.coreMesh) {
+      this.coreMesh.scale.setScalar(0.18 + coreBirth * 0.82)
+    }
+    if (this.coreMaterial) {
+      this.coreMaterial.opacity = THREE.MathUtils.smoothstep(this.intro, 0.32, 0.78)
+    }
+    if (this.edgeMaterial) {
+      this.edgeMaterial.opacity = 0.5 * THREE.MathUtils.smoothstep(this.intro, 0.48, 1)
+    }
 
     this.singularity.rotation.y += ((this.pointer.x * 0.035 * motion) - this.singularity.rotation.y) * 0.025
     this.singularity.rotation.x += ((-this.pointer.y * 0.016 * motion) - this.singularity.rotation.x) * 0.025
